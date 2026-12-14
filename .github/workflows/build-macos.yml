@@ -1,0 +1,70 @@
+name: Build Telegram Cloud macOS App
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Unpack macOS project zip
+        run: |
+          rm -rf build_src
+          mkdir -p build_src
+          ZIP_FILE=$(find . -maxdepth 2 -name "telegram-div-cloud-macos*.zip" -print -quit)
+          test -n "$ZIP_FILE" || { echo "telegram-div-cloud-macos zip not found in repository"; exit 1; }
+          echo "Using zip: $ZIP_FILE"
+          python3 -m zipfile -e "$ZIP_FILE" build_src
+          PKG_SWIFT=$(find build_src -name Package.swift -print -quit)
+          test -n "$PKG_SWIFT" || { echo "Package.swift not found inside zip"; exit 1; }
+          echo "PROJECT_DIR=$(dirname "$PKG_SWIFT")" >> "$GITHUB_ENV"
+
+      - name: Build Swift package & bundle .app
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: |
+          swift build -c release
+          BIN_PATH=$(swift build -c release --show-bin-path)/TelegramCloudMac
+          APP_DIR="${{ runner.temp }}/TelegramCloudMac.app"
+          rm -rf "$APP_DIR"
+          mkdir -p "$APP_DIR/Contents/MacOS"
+          cp "$BIN_PATH" "$APP_DIR/Contents/MacOS/TelegramCloudMac"
+          cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key>
+  <string>TelegramCloudMac</string>
+  <key>CFBundleIdentifier</key>
+  <string>com.ihsanmyhealth.telegramcloud.mac</string>
+  <key>CFBundleName</key>
+  <string>Telegram Cloud Explorer</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>2.0.0</string>
+  <key>CFBundleVersion</key>
+  <string>2</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>13.0</string>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+</dict>
+</plist>
+EOF
+          ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "${{ runner.temp }}/TelegramCloudMac-app.zip"
+
+      - name: Upload macOS app bundle
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/TelegramCloudMac-app.zip
+          archive: false
+          if-no-files-found: error
